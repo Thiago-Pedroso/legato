@@ -118,10 +118,7 @@ final class Controller: ObservableObject {
         NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in
-                self?.recorder.prepare(fresh: true)
-                self?.warmUp()
-            }
+            Task { @MainActor in self?.warmUp() }
         }
     }
 
@@ -134,7 +131,6 @@ final class Controller: ObservableObject {
     func launch() {
         restoreOutput()
         startHotkey()
-        recorder.prepare()
         // The app is useful the moment it opens only if the model is already in memory.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.warmUp() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.checkForUpdates() }
@@ -166,7 +162,7 @@ final class Controller: ObservableObject {
     private var watchdog: Timer?
     private var hangReported = false
 
-    /// Core Audio sometimes never returns while `AVAudioEngine` builds the microphone, and
+    /// Core Audio sometimes never returns while it opens the microphone, and
     /// recordings then show flat bars forever. The stuck thread cannot be stopped; only a
     /// fresh process gets the microphone back.
     private func checkRecorder() {
