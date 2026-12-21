@@ -137,7 +137,7 @@ private final class PillHost: NSHostingView<AnyView> {
 /// A borderless panel above the Dock that never takes focus from the app being typed into.
 /// It is kept just big enough for the pill, so it never sits on top of anything else.
 final class PillPanel {
-    private let panel: NSPanel
+    private var panel: NSPanel
     private let host: PillHost
     private var anchor = NSPoint.zero
     let model = PillModel()
@@ -145,7 +145,14 @@ final class PillPanel {
     var frame: NSRect { panel.frame }
 
     init() {
-        panel = NSPanel(
+        panel = Self.makePanel()
+        // The padding leaves room for the spring that plays when the pill appears.
+        host = PillHost(rootView: AnyView(PillView(model: model).padding(8)))
+        panel.contentView = host
+    }
+
+    private static func makePanel() -> NSPanel {
+        let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 80, height: 40),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -155,8 +162,19 @@ final class PillPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
-        // The padding leaves room for the spring that plays when the pill appears.
-        host = PillHost(rootView: AnyView(PillView(model: model).padding(8)))
+        panel.isReleasedWhenClosed = false
+        return panel
+    }
+
+    /// A long-lived panel can stop reaching the screen: after some hours of displays, full-screen
+    /// apps and sleep, it was still ordered in and resized on every dictation, yet the window server
+    /// never put it on screen again until Legato restarted. A window made fresh for each
+    /// appearance avoids that, and costs next to nothing.
+    private func renewPanel() {
+        let old = panel
+        old.contentView = nil
+        old.orderOut(nil)
+        panel = Self.makePanel()
         panel.contentView = host
     }
 
@@ -169,6 +187,7 @@ final class PillPanel {
             }
             return
         }
+        if !panel.isVisible { renewPanel() }
         // Only states the user can act on take clicks; otherwise clicks pass through.
         switch mode {
         case .recording(handsFree: true), .failed: panel.ignoresMouseEvents = false
