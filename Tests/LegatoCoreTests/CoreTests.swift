@@ -251,6 +251,83 @@ import Testing
         #expect(settings.unloadAfterMinutes == 15)
         #expect(settings.avoidBluetoothMicrophone)
         #expect(settings.checkForUpdates)
+        #expect(!settings.shareModel)
+    }
+}
+
+@Suite struct TranscriptionChannelTests {
+    /// sockaddr_un holds about 100 bytes, so the test socket goes in /tmp rather than the long temp folder.
+    func socketPath() -> String { "/tmp/legato-test-\(UUID().uuidString.prefix(8)).sock" }
+
+    @Test func answersARequestThroughTheSocket() throws {
+        let path = socketPath()
+        let server = TranscriptionServer(path: path) { request in
+            var response = TranscriptionChannel.Response()
+            response.text = "heard \(request.path) with \(request.model.rawValue)"
+            return response
+        }
+        try server.start()
+        defer { server.stop() }
+        let response = try TranscriptionChannel.send(.init(path: "/a.wav", model: .parakeetV3), to: path, timeout: 5)
+        #expect(response.text == "heard /a.wav with parakeetV3")
+    }
+
+    @Test func socketIsForThisUserOnly() throws {
+        let path = socketPath()
+        let server = TranscriptionServer(path: path) { _ in .init() }
+        try server.start()
+        defer { server.stop() }
+        let attributes = try FileManager.default.attributesOfItem(atPath: path)
+        #expect((attributes[.posixPermissions] as? Int) == 0o600)
+        #expect((attributes[.ownerAccountID] as? Int) == Int(getuid()))
+    }
+
+    @Test func aDeclinedRequestIsAnError() throws {
+        let path = socketPath()
+        let server = TranscriptionServer(path: path) { _ in .init(error: "another model") }
+        try server.start()
+        defer { server.stop() }
+        #expect(throws: TranscriptionChannel.Failure.declined("another model")) {
+            try TranscriptionChannel.send(.init(path: "/a.wav", model: .parakeetUltra), to: path, timeout: 5)
+        }
+    }
+
+    @Test func noAppMeansUnavailable() {
+        #expect {
+            try TranscriptionChannel.send(.init(path: "/a.wav", model: .parakeetUltra), to: socketPath(), timeout: 1)
+        } throws: { error in
+            if case .unavailable = error as? TranscriptionChannel.Failure { return true }
+            return false
+        }
+    }
+
+    @Test func requestsAreAnsweredInTurn() async throws {
+        let path = socketPath()
+        let server = TranscriptionServer(path: path) { request in
+            var response = TranscriptionChannel.Response()
+            response.text = request.path
+            return response
+        }
+        try server.start()
+        defer { server.stop() }
+        let texts = try await withThrowingTaskGroup(of: String.self) { group in
+            for index in 0..<4 {
+                group.addTask {
+                    try TranscriptionChannel.send(.init(path: "/\(index).wav", model: .parakeetUltra), to: path, timeout: 5).text
+                }
+            }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+        #expect(Set(texts) == ["/0.wav", "/1.wav", "/2.wav", "/3.wav"])
+    }
+
+    @Test func leavesAFileThatIsNotASocketAlone() throws {
+        let path = socketPath()
+        FileManager.default.createFile(atPath: path, contents: Data("keep".utf8))
+        defer { unlink(path) }
+        let server = TranscriptionServer(path: path) { _ in .init() }
+        #expect(throws: (any Error).self) { try server.start() }
+        #expect(FileManager.default.contents(atPath: path) == Data("keep".utf8))
     }
 }
 

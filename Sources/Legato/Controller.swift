@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import Combine
 import CoreAudio
+import FluidAudio
 import LegatoCore
 
 /// Where the local model stands, for the menu and the settings window.
@@ -57,6 +58,10 @@ final class Controller: ObservableObject {
     private var flashing = false
     private var pendingTap: DispatchWorkItem?
     private var unloadTimer: Timer?
+    /// Answers `Legato --transcribe` with the model in memory, when the user turned that on.
+    private var server: TranscriptionServer?
+    /// Command-line requests being answered; the model stays in memory until they finish.
+    private var serving = 0
     private var working = 0
     private var workingSince = Date()
     private var workingTicker: Timer?
@@ -131,6 +136,7 @@ final class Controller: ObservableObject {
     func launch() {
         restoreOutput()
         startHotkey()
+        updateSharing()
         // The app is useful the moment it opens only if the model is already in memory.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in self?.warmUp() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.checkForUpdates() }
@@ -217,6 +223,7 @@ final class Controller: ObservableObject {
         if old.historyLimit != settings.historyLimit { prune() }
         if old.unloadAfterMinutes != settings.unloadAfterMinutes, modelState == .ready { scheduleUnload() }
         if old.checkForUpdates != settings.checkForUpdates { checkForUpdates() }
+        if old.shareModel != settings.shareModel || old.engine != settings.engine { updateSharing() }
     }
 
     // MARK: Model lifecycle
@@ -250,13 +257,84 @@ final class Controller: ObservableObject {
         }
     }
 
+    // MARK: Sharing the model with the command line
+
+    /// Opens or closes the socket `Legato --transcribe` tries before loading a model of its own.
+    func updateSharing() {
+        guard settings.shareModel, settings.engine == .local else {
+            server?.stop()
+            server = nil
+            return
+        }
+        guard server == nil else { return }
+        let server = TranscriptionServer { [weak self] request in
+            guard let self else { return .init(error: "Legato is quitting") }
+            return await self.answer(request)
+        }
+        do {
+            try server.start()
+            self.server = server
+        } catch {
+            NSLog("Legato: could not share the model: \(error.localizedDescription)")
+        }
+    }
+
+    func stopSharing() {
+        server?.stop()
+        server = nil
+    }
+
+    /// The same steps as `--transcribe`, on the model this app already has in memory.
+    private func answer(_ request: TranscriptionChannel.Request) async -> TranscriptionChannel.Response {
+        let settings = self.settings
+        guard settings.engine == .local else { return .init(error: "Legato is set to transcribe with an API") }
+        guard request.model == settings.localModel else {
+            return .init(error: "Legato has \(settings.localModel.title) selected, not \(request.model.title)")
+        }
+        // A dictation goes first: the person waiting on it is right there.
+        while working > 0 { try? await Task.sleep(nanoseconds: 50_000_000) }
+        serving += 1
+        defer { serving -= 1 }
+        var response = TranscriptionChannel.Response()
+        do {
+            let path = request.path
+            let samples = try await Task.detached { try AudioConverter().resampleAudioFile(path: path) }.value
+            if modelState != .ready {
+                let started = Date()
+                if modelState != .loading { modelState = .loading }
+                try await engine.load(request.model)
+                response.loadSeconds = Date().timeIntervalSince(started)
+                if self.settings.localModel == request.model { modelState = .ready }
+            }
+            await engine.prepareVocabulary(settings.vocabulary)
+            await engine.vocabularyReady()
+            let started = Date()
+            let transcript = try await engine.transcribe(samples, model: request.model, language: settings.language)
+            response.transcribeSeconds = Date().timeIntervalSince(started)
+            response.audioSeconds = Double(samples.count) / Double(WAV.sampleRate)
+            response.confidence = transcript.confidence
+            response.heard = transcript.text
+            response.heldBack = LanguageCheck.soundsLikeAnotherLanguage(
+                transcript.text, expected: settings.language, duration: response.audioSeconds,
+                confidence: transcript.confidence, vocabulary: settings.vocabulary)
+            response.text = TextProcessor.process(
+                transcript.corrected(language: settings.language), vocabulary: settings.vocabulary,
+                replacements: settings.replacements, trailingSpace: false)
+            if self.settings.localModel == request.model, modelState == .ready { scheduleUnload() }
+        } catch {
+            if case .loading = modelState { modelState = .resting }
+            response.error = error.localizedDescription
+        }
+        return response
+    }
+
     private func scheduleUnload() {
         unloadTimer?.invalidate()
         guard settings.unloadAfterMinutes > 0 else { return }
         unloadTimer = Timer.scheduledTimer(withTimeInterval: Double(settings.unloadAfterMinutes) * 60, repeats: false) {
             [weak self] _ in
             Task { @MainActor in
-                guard let self, self.working == 0, !self.recorder.isRecording else { return }
+                guard let self, self.working == 0, self.serving == 0, !self.recorder.isRecording else { return }
                 await self.engine.unload()
                 if self.modelState == .ready { self.modelState = .resting }
             }

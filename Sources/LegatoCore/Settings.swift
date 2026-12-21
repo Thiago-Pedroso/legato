@@ -50,6 +50,8 @@ public struct Settings: Codable, Equatable {
     public var muteWhileRecording: Bool = false
     /// Minutes without dictating before the local model leaves memory. 0 keeps it loaded.
     public var unloadAfterMinutes: Int = 15
+    /// Lets `Legato --transcribe` use the model this app holds, through a socket only this user can open.
+    public var shareModel: Bool = false
     public var historyLimit: Int = 100
     public var cleanupEnabled: Bool = false
     public var cleanupEngine: CleanupEngine = .api
@@ -99,6 +101,7 @@ public struct Settings: Codable, Equatable {
         checkForUpdates = value(.checkForUpdates, d.checkForUpdates)
         muteWhileRecording = value(.muteWhileRecording, d.muteWhileRecording)
         unloadAfterMinutes = value(.unloadAfterMinutes, d.unloadAfterMinutes)
+        shareModel = value(.shareModel, d.shareModel)
         historyLimit = value(.historyLimit, d.historyLimit)
         cleanupEnabled = value(.cleanupEnabled, d.cleanupEnabled)
         cleanupEngine = value(.cleanupEngine, d.cleanupEngine)

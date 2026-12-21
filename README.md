@@ -97,6 +97,8 @@ The app binary can transcribe a file from the terminal. Record yourself, then:
 /Applications/Legato.app/Contents/MacOS/Legato --transcribe me.wav --model v3
 ```
 
+Each run loads the model on its own, which takes a fraction of a second once Core ML has compiled it. For scripts that call it often, turn on **Share the model with the command line** under Settings, Transcription. With Legato open, `--transcribe` then hands the file to the app and uses the model already in memory, with the same vocabulary and corrections as a dictation. It goes through a Unix socket in `~/Library/Application Support/Legato` that only your user account can open; nothing listens on the network. When the app is closed, the setting is off, or `--model` asks for a model other than the one selected, `--transcribe` loads the model itself as before. Its output does not change either way; stderr says which path it took.
+
 ## Privacy
 
 With the local model, audio and text stay on your Mac. Legato has no analytics and makes no network requests besides downloading the model once from Hugging Face and asking GitHub once a day for the latest version number, which carries nothing about you and can be turned off in General. If you turn on an API or the cleanup pass, the audio or text goes to the address you typed, and nowhere else. Learning from your fixes reads the field you dictated into for a minute, on your Mac, and keeps only the suggested term. The vocabulary scan is run by Claude Code, so the terms it reads from your folders go through your Claude account; skip it if those folders are confidential.

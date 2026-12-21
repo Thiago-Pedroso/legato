@@ -87,6 +87,34 @@ enum CLI {
         return 2
     }
 
+    /// Hands the files to the open app, which already has the model in memory. Nil when the app
+    /// is closed, not sharing, set to another model, or fails: the caller then loads the model itself.
+    /// Files already printed are not sent again.
+    private static func transcribeInApp(_ paths: inout [String], model: LocalModel) -> Int32? {
+        while let path = paths.first {
+            let absolute = URL(fileURLWithPath: path).standardizedFileURL.path
+            let response: TranscriptionChannel.Response
+            do {
+                response = try TranscriptionChannel.send(.init(path: absolute, model: model))
+            } catch {
+                note("open app not used (\(error.localizedDescription)); loading the model here")
+                return nil
+            }
+            note("transcribed by the open Legato app")
+            if let load = response.loadSeconds {
+                note("\(model.title) loaded in \(String(format: "%.2f", load))s")
+            }
+            note(
+                "\(String(format: "%.1f", response.audioSeconds))s of audio in \(String(format: "%.2f", response.transcribeSeconds))s, confidence \(String(format: "%.2f", response.confidence))")
+            note("heard: \(response.heard)")
+            if response.heldBack { note("held back: sounds like another language") }
+            print(response.text)
+            fflush(stdout)
+            paths.removeFirst()
+        }
+        return 0
+    }
+
     /// `--transcribe a.wav b.wav [--model v3]`: all files go through one loaded model, in order.
     private static func transcribe(_ arguments: [String]) -> Int32 {
         var paths = arguments
@@ -96,6 +124,7 @@ enum CLI {
             paths.removeSubrange(option..<min(option + 2, paths.count))
         }
         guard !paths.isEmpty else { return usage() }
+        if let status = transcribeInApp(&paths, model: model) { return status }
         return wait {
             let engine = ParakeetEngine()
             var clock = Date()

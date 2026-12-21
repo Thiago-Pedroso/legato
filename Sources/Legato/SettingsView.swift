@@ -297,6 +297,15 @@ private struct TranscriptionTab: View {
                             "Depois desse tempo sem ditar, o modelo sai da memória. Ele volta enquanto você fala, então a espera é rara.")
                     )
                     .font(.callout).foregroundStyle(.secondary)
+                    Toggle(
+                        L.t("Share the model with the command line", "Compartilhar o modelo com a linha de comando"),
+                        isOn: $controller.settings.shareModel)
+                    Text(
+                        L.t(
+                            "Legato --transcribe uses the model already in memory instead of loading its own. Only your user account can reach it, and nothing listens on the network.",
+                            "O Legato --transcribe usa o modelo que já está na memória em vez de carregar o seu. Só a sua conta de usuário tem acesso, e nada fica aberto na rede.")
+                    )
+                    .font(.callout).foregroundStyle(.secondary)
                 } else {
                     TextField(L.t("Address", "Endereço"), text: $controller.settings.apiBaseURL)
                     TextField(L.t("Model", "Modelo"), text: $controller.settings.apiModel)
