@@ -382,3 +382,36 @@ import Testing
         #expect(!Release.isNewer("v0.4.0-beta", than: "0.3.0"))
     }
 }
+
+@Suite struct PillPlacementTests {
+    // Three displays side by side, as Cocoa sees them: a laptop left of the primary, one to its right.
+    let screens = [
+        CGRect(x: 0, y: 0, width: 1920, height: 1080),
+        CGRect(x: -1280, y: 0, width: 1280, height: 800),
+        CGRect(x: 1920, y: 98, width: 1512, height: 982),
+    ]
+
+    @Test func followsTheFocusedWindowNotThePointer() {
+        let window = CGRect(x: 2000, y: 200, width: 800, height: 600)
+        #expect(PillPlacement.screen(for: window, mouse: CGPoint(x: -600, y: 400), screens: screens) == 2)
+    }
+
+    @Test func aWindowAcrossTwoScreensGoesWhereMostOfItIs() {
+        let window = CGRect(x: -300, y: 100, width: 1000, height: 500)
+        #expect(PillPlacement.screen(for: window, mouse: CGPoint(x: 2500, y: 400), screens: screens) == 0)
+    }
+
+    @Test func fallsBackToThePointer() {
+        #expect(PillPlacement.screen(for: nil, mouse: CGPoint(x: -600, y: 400), screens: screens) == 1)
+        let offscreen = CGRect(x: 9000, y: 9000, width: 100, height: 100)
+        #expect(PillPlacement.screen(for: offscreen, mouse: CGPoint(x: 2500, y: 400), screens: screens) == 2)
+        #expect(PillPlacement.screen(for: nil, mouse: CGPoint(x: 9000, y: 9000), screens: screens) == 0)
+        #expect(PillPlacement.screen(for: nil, mouse: .zero, screens: []) == nil)
+    }
+
+    @Test func flipsAccessibilityFrames() {
+        let rect = PillPlacement.cocoaRect(
+            fromAccessibility: CGRect(x: 100, y: 50, width: 400, height: 300), primaryHeight: 1080)
+        #expect(rect == CGRect(x: 100, y: 730, width: 400, height: 300))
+    }
+}

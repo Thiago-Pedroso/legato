@@ -1,4 +1,5 @@
 import AppKit
+import LegatoCore
 import SwiftUI
 
 /// What the floating indicator is showing.
@@ -136,7 +137,7 @@ private final class PillHost: NSHostingView<AnyView> {
 /// A borderless panel above the Dock that never takes focus from the app being typed into.
 /// It is kept just big enough for the pill, so it never sits on top of anything else.
 final class PillPanel {
-    private let panel: NSPanel
+    private var panel: NSPanel
     private let host: PillHost
     private var anchor = NSPoint.zero
     let model = PillModel()
@@ -144,7 +145,14 @@ final class PillPanel {
     var frame: NSRect { panel.frame }
 
     init() {
-        panel = NSPanel(
+        panel = Self.makePanel()
+        // The padding leaves room for the spring that plays when the pill appears.
+        host = PillHost(rootView: AnyView(PillView(model: model).padding(8)))
+        panel.contentView = host
+    }
+
+    private static func makePanel() -> NSPanel {
+        let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 80, height: 40),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -154,8 +162,19 @@ final class PillPanel {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.hidesOnDeactivate = false
         panel.ignoresMouseEvents = true
-        // The padding leaves room for the spring that plays when the pill appears.
-        host = PillHost(rootView: AnyView(PillView(model: model).padding(8)))
+        panel.isReleasedWhenClosed = false
+        return panel
+    }
+
+    /// A long-lived panel can stop reaching the screen: after some hours of displays, full-screen
+    /// apps and sleep, it was still ordered in and resized on every dictation, yet the window server
+    /// never put it on screen again until Legato restarted. A window made fresh for each
+    /// appearance avoids that, and costs next to nothing.
+    private func renewPanel() {
+        let old = panel
+        old.contentView = nil
+        old.orderOut(nil)
+        panel = Self.makePanel()
         panel.contentView = host
     }
 
@@ -168,16 +187,17 @@ final class PillPanel {
             }
             return
         }
+        if !panel.isVisible { renewPanel() }
         // Only states the user can act on take clicks; otherwise clicks pass through.
         switch mode {
         case .recording(handsFree: true), .failed: panel.ignoresMouseEvents = false
         default: panel.ignoresMouseEvents = true
         }
-        let appearing = !panel.isVisible
-        if appearing {
-            let mouse = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-            if let area = screen?.visibleFrame { anchor = NSPoint(x: area.midX, y: area.minY) }
+        // A pill still fading out counts as appearing: the window is up, but it is on its way out
+        // and may sit on the screen of the previous dictation.
+        let appearing = !panel.isVisible || model.mode == .hidden
+        if appearing, let area = Self.activeScreen()?.visibleFrame {
+            anchor = NSPoint(x: area.midX, y: area.minY)
         }
         guard model.mode != mode || appearing else { return }
         model.mode = mode
@@ -195,7 +215,47 @@ final class PillPanel {
                     if model.mode == mode { panel.setFrame(frame, display: true) }
                 }
             }
-            if appearing { panel.orderFrontRegardless() }
+            // Every change brings it forward again: another app's panel at the same level may have
+            // come up over it since it appeared.
+            panel.orderFrontRegardless()
         }
+    }
+
+    /// The screen of the window being typed into; the pointer's screen when that is unknown.
+    private static func activeScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        let index = PillPlacement.screen(
+            for: focusedWindowFrame(), mouse: NSEvent.mouseLocation, screens: screens.map(\.frame))
+        return index.map { screens[$0] } ?? NSScreen.main
+    }
+
+    /// The frontmost app's focused window, in Cocoa coordinates. Needs the Accessibility permission
+    /// Legato already has for its hotkey; without it this is nil.
+    private static func focusedWindowFrame() -> CGRect? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            let primary = NSScreen.screens.first
+        else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        let window = value as! AXUIElement
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard let origin = attribute(window, kAXPositionAttribute, .cgPoint, &position),
+            let extent = attribute(window, kAXSizeAttribute, .cgSize, &size), origin, extent
+        else { return nil }
+        return PillPlacement.cocoaRect(
+            fromAccessibility: CGRect(origin: position, size: size), primaryHeight: primary.frame.height)
+    }
+
+    private static func attribute<T>(_ element: AXUIElement, _ name: String, _ type: AXValueType, _ out: inout T) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        return AXValueGetValue(value as! AXValue, type, &out)
     }
 }
