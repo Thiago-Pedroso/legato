@@ -62,7 +62,7 @@ Your audio is saved to disk before transcription starts. If anything goes wrong,
 
 ## Settings
 
-**Dictation key.** `fn`, or the right Option, Command or Control key if your keyboard has no `fn`.
+**Dictation key.** `fn`, or the right Option, Command or Control key if your keyboard has no `fn`. If you would rather keep every key for typing, choose Custom combination and tick two or more modifiers (fn, Control, Option, Shift, Command), or press Record and hold them. Either side counts. The combination starts only when exactly those keys are held, ends when one is released, and pressing any other key while holding it is taken as a shortcut and drops the dictation. Control + Option is the VoiceOver key, so avoid it if you use VoiceOver; combinations with Command start a dictation for a moment before most app shortcuts.
 
 **Microphone.** The system default, or a specific one, so AirPods connecting in the middle of a call do not change where Legato listens. When the default is a Bluetooth headset, Legato records from the Mac's own microphone instead: a headset's microphone switches it to its call profile, which drops your music to phone quality and loses the first moments of speech while it switches. With the lid closed it uses the headset, and you can turn this off. Legato can also mute the Mac's speakers while it records, so the song playing does not end up in your dictation; it unmutes them when you finish, and leaves alone speakers you had muted yourself.
 

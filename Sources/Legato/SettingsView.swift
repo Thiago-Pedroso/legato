@@ -79,6 +79,90 @@ struct SettingsView: View {
 
 // MARK: General
 
+/// Picks the modifiers of a custom dictation key, by ticking them or by holding them.
+private struct ChordEditor: View {
+    @ObservedObject var controller: Controller
+    @State private var recording = false
+    @State private var monitor: Any?
+    @State private var held = ModifierKeys()
+
+    private var keys: ModifierKeys { ModifierKeys(names: controller.settings.customChord) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                ForEach(ModifierKeys.names, id: \.self) { name in
+                    Toggle(ModifierKeys.title(of: name), isOn: binding(name)).toggleStyle(.checkbox)
+                }
+                Spacer()
+                Button(recording ? L.t("Hold the keys, then let go", "Segure as teclas e solte") : L.t("Record", "Gravar")) {
+                    recording ? stop() : start()
+                }
+            }
+            if keys.count < 2 {
+                Label(L.t("Pick at least two keys.", "Escolha pelo menos duas teclas."), systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+            }
+            ForEach(keys.warnings, id: \.self) { warning in
+                Label(text(for: warning), systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+            }
+        }
+        .font(.callout)
+        .onDisappear { stop() }
+    }
+
+    private func text(for warning: ModifierKeys.Warning) -> String {
+        switch warning {
+        case .voiceOver:
+            return L.t(
+                "Control + Option is the VoiceOver key. If you use VoiceOver, pick another combination.",
+                "Control + Option é a tecla do VoiceOver. Se você usa o VoiceOver, escolha outra combinação.")
+        case .commandShortcuts:
+            return L.t(
+                "Most shortcuts start with Command, so a dictation starts for a moment before each of them and is dropped when the shortcut's key comes.",
+                "A maioria dos atalhos começa com Command, então um ditado começa por um instante antes de cada um e é descartado quando vem a tecla do atalho.")
+        }
+    }
+
+    private func binding(_ name: String) -> Binding<Bool> {
+        Binding(
+            get: { keys.contains(ModifierKeys(names: [name])) },
+            set: { on in
+                var updated = keys
+                if on { updated.formUnion(ModifierKeys(names: [name])) } else { updated.subtract(ModifierKeys(names: [name])) }
+                controller.settings.customChord = updated.names
+            })
+    }
+
+    /// Keeps every modifier seen while keys are held, and saves them once all are let go.
+    private func start() {
+        held = []
+        recording = true
+        controller.pauseHotkey(true)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { event in
+            if event.type == .keyDown {
+                if event.keyCode == 53 { stop() }
+                return nil
+            }
+            let now = ModifierKeys(event.modifierFlags)
+            held.formUnion(now)
+            if now.isEmpty, !held.isEmpty {
+                if held.count >= 2 { controller.settings.customChord = held.names }
+                stop()
+            }
+            return event
+        }
+    }
+
+    private func stop() {
+        guard recording else { return }
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        recording = false
+        controller.pauseHotkey(false)
+    }
+}
+
 private struct GeneralTab: View {
     @ObservedObject var controller: Controller
     @State private var microphone = Permissions.microphone
@@ -94,6 +178,9 @@ private struct GeneralTab: View {
             Section {
                 Picker(L.t("Dictation key", "Tecla de ditado"), selection: $controller.settings.trigger) {
                     ForEach(TriggerKey.allCases) { key in Text(key.title).tag(key) }
+                }
+                if controller.settings.trigger == .custom {
+                    ChordEditor(controller: controller)
                 }
                 Text(
                     L.t(

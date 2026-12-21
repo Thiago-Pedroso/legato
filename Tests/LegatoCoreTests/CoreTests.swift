@@ -54,6 +54,80 @@ import Testing
         #expect(machine.escape() == .cancel)
         #expect(machine.escape() == nil)
     }
+
+    @Test func anyKeyDuringACombinationHoldCancels() {
+        var machine = HotkeyStateMachine()
+        var settings = Settings()
+        settings.trigger = .custom
+        settings.customChord = ["control", "option"]
+        machine.modifierUseWindow = settings.modifierUseWindow
+        _ = machine.triggerDown(at: 0)
+        #expect(machine.otherKeyDown(at: 30) == .cancel)
+        #expect(machine.triggerUp(at: 31) == nil)
+    }
+}
+
+@Suite struct ChordTrackerTests {
+    @Test func controlOptionGoesDownAndUpEitherOrder() {
+        var chord = ChordTracker(keys: [.control, .option])
+        #expect(chord.update([.option]) == nil)
+        #expect(chord.update([.option, .control]) == .down)
+        #expect(chord.update([.control]) == .up)
+        #expect(chord.update([]) == nil)
+        #expect(chord.update([.control]) == nil)
+        #expect(chord.update([.control, .option]) == .down)
+        #expect(chord.update([.option]) == .up)
+    }
+
+    @Test func otherModifiersKeepItFromStarting() {
+        var chord = ChordTracker(keys: [.control, .option])
+        #expect(chord.update([.shift]) == nil)
+        #expect(chord.update([.shift, .control, .option]) == nil)
+        #expect(chord.update([.command, .control, .option]) == nil)
+        #expect(chord.update([.fn, .control, .option]) == nil)
+        #expect(!chord.isDown)
+    }
+
+    @Test func lettingGoOfAShortcutModifierDoesNotStart() {
+        var chord = ChordTracker(keys: [.control, .option])
+        _ = chord.update([.control, .option, .shift])
+        #expect(chord.update([.control, .option]) == nil)
+        #expect(chord.update([.control]) == nil)
+        #expect(chord.update([.control, .option]) == .down)
+    }
+
+    @Test func aModifierAddedDuringTheHoldIsAShortcut() {
+        var chord = ChordTracker(keys: [.control, .option])
+        _ = chord.update([.control, .option])
+        #expect(chord.update([.control, .option, .shift]) == .extraModifier)
+        #expect(chord.update([.control, .option]) == nil)
+        #expect(chord.isDown)
+        #expect(chord.update([.option, .shift]) == .up)
+    }
+
+    @Test func customChordComesFromSettings() throws {
+        let old = try JSONDecoder().decode(Settings.self, from: Data(#"{"trigger":"rightOption"}"#.utf8))
+        #expect(old.trigger == .rightOption)
+        #expect(old.chord == nil)
+        #expect(old.modifierUseWindow == 1.0)
+
+        let json = #"{"trigger":"custom","customChord":["option","control","hyper"]}"#
+        let custom = try JSONDecoder().decode(Settings.self, from: Data(json.utf8))
+        #expect(custom.chord == [.control, .option])
+        #expect(custom.modifierUseWindow == .infinity)
+
+        var single = custom
+        single.customChord = ["shift"]
+        #expect(single.chord == nil)
+    }
+
+    @Test func modifierNamesAndWarnings() {
+        let keys = ModifierKeys(names: ["command", "control", "option"])
+        #expect(keys.names == ["control", "option", "command"])
+        #expect(keys.title == "Control + Option + Command")
+        #expect(keys.warnings == [.voiceOver, .commandShortcuts])
+        #expect(ModifierKeys(names: ["fn", "shift"]).warnings.isEmpty)
+    }
 }
 
 @Suite struct TextProcessorTests {

@@ -2,6 +2,9 @@ import Foundation
 
 public enum TriggerKey: String, Codable, CaseIterable, Identifiable {
     case fn, rightOption, rightCommand, rightControl
+    /// Modifiers held together, either side, picked by the user and kept in
+    /// `Settings.customChord`. For people who prefer a combination to giving up a single key.
+    case custom
     public var id: String { rawValue }
 }
 
@@ -26,6 +29,8 @@ public enum CleanupEngine: String, Codable, CaseIterable, Identifiable {
 
 public struct Settings: Codable, Equatable {
     public var trigger: TriggerKey = .fn
+    /// The modifiers of the custom trigger, by name: "fn", "control", "option", "shift", "command".
+    public var customChord: [String] = []
     public var engine: EngineKind = .local
     public var localModel: LocalModel = .parakeetUltra
     /// Sent to cloud engines. "auto" lets the engine detect it.
@@ -69,6 +74,20 @@ public struct Settings: Codable, Equatable {
 
     public init() {}
 
+    /// The modifiers of the custom trigger, or nil when the trigger is a single key or the
+    /// combination has fewer than two keys.
+    public var chord: ModifierKeys? {
+        guard trigger == .custom else { return nil }
+        let keys = ModifierKeys(names: customChord)
+        return keys.count >= 2 ? keys : nil
+    }
+
+    /// How long into a hold another key still counts as using the trigger as a modifier.
+    /// While a combination is held, any other key fires a shortcut, so it always does.
+    public var modifierUseWindow: TimeInterval {
+        chord == nil ? 1.0 : .infinity
+    }
+
     /// Whether a dictation going into `app` should pass through the cleanup model.
     public func cleansUp(in app: String?) -> Bool {
         guard cleanupEnabled, cleanupEngine == .onDevice || !cleanupModel.isEmpty else { return false }
@@ -84,6 +103,7 @@ public struct Settings: Codable, Equatable {
         }
         let d = Settings()
         trigger = value(.trigger, d.trigger)
+        customChord = value(.customChord, d.customChord)
         engine = value(.engine, d.engine)
         localModel = value(.localModel, d.localModel)
         language = value(.language, d.language)

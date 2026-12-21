@@ -91,3 +91,94 @@ public struct HotkeyStateMachine: Equatable {
         state = .idle
     }
 }
+
+/// The modifier keys, without telling left from right.
+public struct ModifierKeys: OptionSet, Hashable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let command = ModifierKeys(rawValue: 1 << 0)
+    public static let option = ModifierKeys(rawValue: 1 << 1)
+    public static let control = ModifierKeys(rawValue: 1 << 2)
+    public static let shift = ModifierKeys(rawValue: 1 << 3)
+    public static let fn = ModifierKeys(rawValue: 1 << 4)
+    public static let all: ModifierKeys = [.command, .option, .control, .shift, .fn]
+
+    /// The names kept in the settings file, in the order macOS shows modifiers.
+    public static let names = ["fn", "control", "option", "shift", "command"]
+    private static let byName: [String: ModifierKeys] = [
+        "fn": .fn, "control": .control, "option": .option, "shift": .shift, "command": .command,
+    ]
+
+    /// Unknown names are skipped, so a hand-edited file cannot break the trigger.
+    public init(names: [String]) {
+        self = names.reduce(into: []) { keys, name in keys.formUnion(Self.byName[name] ?? []) }
+    }
+
+    public var names: [String] {
+        Self.names.filter { contains(Self.byName[$0]!) }
+    }
+
+    public var count: Int { names.count }
+
+    public static func title(of name: String) -> String {
+        name == "fn" ? "fn" : name.prefix(1).uppercased() + name.dropFirst()
+    }
+
+    /// Such as "Control + Option".
+    public var title: String {
+        names.map(Self.title(of:)).joined(separator: " + ")
+    }
+
+    public enum Warning: Hashable {
+        /// Control + Option is what VoiceOver listens for.
+        case voiceOver
+        /// Most app shortcuts start with Command, so a combination with it starts a dictation
+        /// for a moment before each of them.
+        case commandShortcuts
+    }
+
+    /// Reasons this combination may get in the way, as a trigger.
+    public var warnings: [Warning] {
+        var found: [Warning] = []
+        if isSuperset(of: [.control, .option]) { found.append(.voiceOver) }
+        if contains(.command) { found.append(.commandShortcuts) }
+        return found
+    }
+}
+
+/// Turns modifier changes into presses of a combination trigger, such as Control + Option.
+///
+/// The combination goes down when its keys are pressed and nothing else is held, so
+/// Control + Shift + Option never starts a dictation, not even once Shift is let go, and it
+/// comes up when any of its keys is released. A modifier added
+/// while it is held means a shortcut is on its way, and is reported as such.
+public struct ChordTracker: Equatable {
+    public enum Event: Equatable {
+        case down, up, extraModifier
+    }
+
+    public let keys: ModifierKeys
+    public private(set) var isDown = false
+    private var held: ModifierKeys = []
+
+    public init(keys: ModifierKeys) {
+        self.keys = keys
+    }
+
+    public mutating func update(_ modifiers: ModifierKeys) -> Event? {
+        let now = modifiers.intersection(.all)
+        let before = held
+        held = now
+        if !isDown {
+            guard now == keys, before.isStrictSubset(of: keys) else { return nil }
+            isDown = true
+            return .down
+        }
+        if !now.isSuperset(of: keys) {
+            isDown = false
+            return .up
+        }
+        return now.subtracting(before).isEmpty ? nil : .extraModifier
+    }
+}

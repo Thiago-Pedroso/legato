@@ -98,6 +98,8 @@ final class Controller: ObservableObject {
         watcher.onCorrection = { [weak self] heard, typed in self?.learn(heard: heard, typed: typed) }
         pill.model.onTap = { [weak self] in self?.pillTapped() }
         hotkey.trigger = settings.trigger
+        hotkey.chordKeys = settings.chord
+        machine.modifierUseWindow = settings.modifierUseWindow
         hotkey.onTrigger = { [weak self] down, time in self?.trigger(down, at: time) }
         hotkey.onOtherKey = { [weak self] time in
             guard let self else { return }
@@ -196,6 +198,11 @@ final class Controller: ObservableObject {
         exit(0)
     }
 
+    /// Leaves the keyboard alone while Settings records a new combination.
+    func pauseHotkey(_ paused: Bool) {
+        hotkey.paused = paused
+    }
+
     /// The key tap needs Accessibility; keep trying until the user grants it.
     func startHotkey() {
         hotkeyActive = hotkey.start()
@@ -206,6 +213,8 @@ final class Controller: ObservableObject {
     private func settingsChanged(from old: Settings) {
         if let data = try? JSONEncoder().encode(settings) { try? data.write(to: AppPaths.settings, options: .atomic) }
         hotkey.trigger = settings.trigger
+        hotkey.chordKeys = settings.chord
+        machine.modifierUseWindow = settings.modifierUseWindow
         if old.localModel != settings.localModel || old.engine != settings.engine {
             modelState = settings.localModel.isDownloaded ? .resting : .missing
             if settings.engine == .local { warmUp() } else { Task { await engine.unload() } }
