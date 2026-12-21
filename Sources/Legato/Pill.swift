@@ -1,4 +1,5 @@
 import AppKit
+import LegatoCore
 import SwiftUI
 
 /// What the floating indicator is showing.
@@ -173,11 +174,11 @@ final class PillPanel {
         case .recording(handsFree: true), .failed: panel.ignoresMouseEvents = false
         default: panel.ignoresMouseEvents = true
         }
-        let appearing = !panel.isVisible
-        if appearing {
-            let mouse = NSEvent.mouseLocation
-            let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
-            if let area = screen?.visibleFrame { anchor = NSPoint(x: area.midX, y: area.minY) }
+        // A pill still fading out counts as appearing: the window is up, but it is on its way out
+        // and may sit on the screen of the previous dictation.
+        let appearing = !panel.isVisible || model.mode == .hidden
+        if appearing, let area = Self.activeScreen()?.visibleFrame {
+            anchor = NSPoint(x: area.midX, y: area.minY)
         }
         guard model.mode != mode || appearing else { return }
         model.mode = mode
@@ -195,7 +196,47 @@ final class PillPanel {
                     if model.mode == mode { panel.setFrame(frame, display: true) }
                 }
             }
-            if appearing { panel.orderFrontRegardless() }
+            // Every change brings it forward again: another app's panel at the same level may have
+            // come up over it since it appeared.
+            panel.orderFrontRegardless()
         }
+    }
+
+    /// The screen of the window being typed into; the pointer's screen when that is unknown.
+    private static func activeScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        let index = PillPlacement.screen(
+            for: focusedWindowFrame(), mouse: NSEvent.mouseLocation, screens: screens.map(\.frame))
+        return index.map { screens[$0] } ?? NSScreen.main
+    }
+
+    /// The frontmost app's focused window, in Cocoa coordinates. Needs the Accessibility permission
+    /// Legato already has for its hotkey; without it this is nil.
+    private static func focusedWindowFrame() -> CGRect? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            let primary = NSScreen.screens.first
+        else { return nil }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.1)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXUIElementGetTypeID()
+        else { return nil }
+        let window = value as! AXUIElement
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard let origin = attribute(window, kAXPositionAttribute, .cgPoint, &position),
+            let extent = attribute(window, kAXSizeAttribute, .cgSize, &size), origin, extent
+        else { return nil }
+        return PillPlacement.cocoaRect(
+            fromAccessibility: CGRect(origin: position, size: size), primaryHeight: primary.frame.height)
+    }
+
+    private static func attribute<T>(_ element: AXUIElement, _ name: String, _ type: AXValueType, _ out: inout T) -> Bool? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success,
+            let value, CFGetTypeID(value) == AXValueGetTypeID()
+        else { return nil }
+        return AXValueGetValue(value as! AXValue, type, &out)
     }
 }
